@@ -1,9 +1,14 @@
 use fltk::valuator::HorNiceSlider;
 use fltk::{app, button::Button, frame::Frame, group::Flex, prelude::*, window::Window};
 use serialport::{self, SerialPort};
-use std::io::Write;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+struct AppState {
+    color: f64,
+    brightness: f64,
+    saturation: f64
+}
 
 fn main() {
     println!("Hello, world!");
@@ -16,54 +21,139 @@ fn main() {
         .expect("Error open port");
 
     let shared_port = Arc::new(Mutex::new(port));
+    let state = Arc::new(Mutex::new(AppState {
+        color: 1.0, 
+        brightness: 1.0,
+        saturation: 0.0
+    }));
+
+    let thread_state = Arc::clone(&state);
+    let thread_port = Arc::clone(&shared_port);
+
+    std::thread::spawn(move ||{
+        loop{
+            std::thread::sleep(Duration::from_millis(500));
+
+            let(color, brightness, saturation) = {
+                let st = thread_state.lock().unwrap();
+                (st.color,st.brightness,st.saturation)
+            };
+            let (r,g,b) = hsv_to_rgb(color * 360.0,saturation,1.0);
+            
+            if let Ok(mut p) = thread_port.lock(){
+                send_package(&mut **p,r,g,b,brightness);
+            }
+        }
+    });
 
     let app = app::App::default();
-    let mut win = Window::default().with_size(300, 200).with_label("SkyKepr");
+    app::background(40, 40, 40);
+    app::set_visible_focus(false);
+    app::set_scheme(app::Scheme::Gtk);
 
-    let flex = Flex::default()
-        .with_size(280, 150)
+    let mut win = Window::default().with_size(400, 300).with_label("SkyKepr");
+
+    let mut flex = Flex::default()
+        .with_size(260, 160)
         .center_of_parent()
         .column();
 
-    let mut btn1 = Button::default().with_label("red");
-    let mut btn2 = Button::default().with_label("white");
-    let mut btn3 = Button::default().with_label("off");
+    flex.set_margin(20); 
+    flex.set_spacing(10);
+    
+    let s_state = Arc::clone(&state);
+    let mut slider_color = HorNiceSlider::default()
+        .with_size(280, 30)
+        .with_label("цвет");
+    slider_color.set_bounds(0.0, 1.0);
+    slider_color.set_color(fltk::enums::Color::from_rgb(60, 60, 60)); // Фон слайдера
+    slider_color.set_selection_color(fltk::enums::Color::from_rgb(0, 120, 255)); // Цвет полоски
+    slider_color.set_label_color(fltk::enums::Color::White);
+    flex.set_size(&slider_color, 20);
+    flex.set_spacing(30);
+
+    let mut slider_bright = HorNiceSlider::default()
+        .with_size(280, 50)
+        .with_label("яркость");
+    slider_bright.set_bounds(0.0, 1.0);
+    
+    slider_bright.set_bounds(0.0, 1.0);
+    slider_bright.set_color(fltk::enums::Color::from_rgb(60, 60, 60)); // Фон слайдера
+    slider_bright.set_selection_color(fltk::enums::Color::from_rgb(0, 120, 255)); // Цвет полоски
+    slider_bright.set_label_color(fltk::enums::Color::White);
+    flex.set_size(&slider_bright, 20);
+    flex.set_spacing(30);
+
+    let mut slider_saturation = HorNiceSlider::default()
+        .with_size(280, 50)
+        .with_label("насыщенность");
+    slider_saturation.set_bounds(0.0, 1.0);
+    slider_saturation.set_bounds(0.0, 1.0);
+    slider_saturation.set_color(fltk::enums::Color::from_rgb(60, 60, 60)); // Фон слайдера
+    slider_saturation.set_selection_color(fltk::enums::Color::from_rgb(0, 120, 255)); // Цвет полоски
+    slider_saturation.set_label_color(fltk::enums::Color::White);
+    flex.set_size(&slider_saturation, 20);
+    flex.set_spacing(30);
+
 
     flex.end();
 
-    let p1 = Arc::clone(&shared_port);
-    btn1.set_callback(move |_| {
-        let mut p = p1.lock().unwrap();
-        send_package(&mut **p, 255, 0, 0);
-        println!("Send: Red");
+    let last_update = Arc::new(Mutex::new(Instant::now()));
+    let throttle_interval = Duration::from_millis(30);
+
+    let p_c = Arc::clone(&shared_port);
+   
+    let t_c = Arc::clone(&last_update);
+
+    slider_color.set_callback(move |s| {
+        let mut st = s_state.lock().unwrap();
+        let mut last_time = t_c.lock().unwrap();
+        st.color = s.value();
+
+        if last_time.elapsed() >= throttle_interval {
+            let (r, g, b) = hsv_to_rgb(st.color * 360.0, st.saturation, 1.0);
+            if let Ok(mut p) = p_c.lock() {
+                send_package(&mut **p, r, g, b, st.brightness);
+                *last_time = Instant::now();
+            }
+        }
     });
 
-    let p2 = Arc::clone(&shared_port);
-    btn2.set_callback(move |_| {
-        let mut p = p2.lock().unwrap();
-        send_package(&mut **p, 255, 255, 255);
-        println!("Send: White");
+    let p_b = Arc::clone(&shared_port);
+    let s_b = Arc::clone(&state);
+    let t_b = Arc::clone(&last_update);
+
+    slider_bright.set_callback(move |s| {
+        let mut st = s_b.lock().unwrap();
+        let mut last_time = t_b.lock().unwrap();
+
+        st.brightness = s.value();
+
+        if last_time.elapsed() >= throttle_interval {
+            let (r, g, b) = hsv_to_rgb(st.color * 360.0, st.saturation, 1.0);
+            if let Ok(mut p) = p_b.lock() {
+                send_package(&mut **p, r, g, b, st.brightness);
+                *last_time = Instant::now();
+            }
+        }
     });
 
-    let p3 = Arc::clone(&shared_port);
-    btn3.set_callback(move |_| {
-        let mut p = p3.lock().unwrap();
-        send_package(&mut **p, 0, 0, 0);
-        println!("Send: off");
-    });
+    let p_s = Arc::clone(&shared_port);
+    let s_s = Arc::clone(&state);
+    let t_s = Arc::clone(&last_update);
 
-    let mut slider = HorNiceSlider::default()
-        .with_size(280, 30)
-        .with_label("Смена цвета");
+    slider_saturation.set_callback(move |s| {
+        let mut st = s_s.lock().unwrap();
+        let mut last_time = t_s.lock().unwrap();
 
-    let p_slider = Arc::clone(&shared_port);
+        st.saturation = s.value();
 
-    slider.set_callback(move |s| {
-        let val = s.value(); // Получаем значение от 0.0 до 1.0
-        let (r, g, b) = hsv_to_rgb(val * 360.0, 1.0, 1.0); // Переводим в RGB
-
-        if let Ok(mut p) = p_slider.lock() {
-            send_package(&mut **p, r, g, b);
+        if last_time.elapsed() >= throttle_interval{
+            let (r,g,b) = hsv_to_rgb(st.color * 360.0,st.saturation, 1.0);
+            if let Ok(mut p) = p_s.lock(){
+                send_package(&mut **p,r,g,b,st.brightness);
+                *last_time = Instant::now();
+            }
         }
     });
 
@@ -73,31 +163,29 @@ fn main() {
     app.run().unwrap();
 }
 
-fn send_package(port: &mut dyn SerialPort, r: u8, g: u8, b: u8) {
-    let mut packet = Vec::with_capacity(195); // Размер твоего файла 0xc3
+fn send_package(port: &mut dyn SerialPort, r: u8, g: u8, b: u8, brightness: f64) {
+    let mut packet = Vec::with_capacity(195);
 
-    // 1. ПРЕФИКС (27 байт в точности из дампа)
     let prefix = [
         0x1b, 0x00, 0x20, 0x1a, 0x8d, 0xa4, 0x8c, 0xa7, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x09,
         0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x03, 0xa8, 0x00, 0x00, 0x00,
     ];
+
+    let r_new = (r as f64 * brightness) as u8;
+    let g_new = (g as f64 * brightness) as u8;
+    let b_new = (b as f64 * brightness) as u8;
+
     packet.extend_from_slice(&prefix);
 
-    // 2. ЗАГОЛОВОК ADALIGHT (6 байт)
-    packet.extend_from_slice(b"Ada"); // 'A', 'd', 'a'
-
-    // В дампе после Ada идет: 36 ff 00.
-    // Это критически важные байты синхронизации для твоего контроллера.
-    packet.push(0x36);
-    packet.push(0xff);
+    packet.extend_from_slice(b"Ada");
     packet.push(0x00);
+    packet.push(0x00);
+    packet.push(0x36);
 
-    // 3. ДАННЫЕ (RGB)
-    // В дампе 54 повторения (всего до 0xc3 адреса)
     for _ in 0..54 {
-        packet.push(r);
-        packet.push(g);
-        packet.push(b);
+        packet.push(r_new);
+        packet.push(g_new);
+        packet.push(b_new);
     }
 
     // 4. ОТПРАВКА
