@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 fltk = "1.5.22"
 serialport = "4.3.0"
+cpal = "0.17.1"

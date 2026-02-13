@@ -1,8 +1,10 @@
+use cpal::traits::{DeviceTrait, HostTrait};
 use fltk::valuator::HorNiceSlider;
 use fltk::{app, button::Button, frame::Frame, group::Flex, prelude::*, window::Window};
 use serialport::{self, SerialPort};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use cpal;
 
 struct AppState {
     color: f64,
@@ -26,6 +28,8 @@ fn main() {
         brightness: 1.0,
         saturation: 0.0
     }));
+    
+   
 
     let thread_state = Arc::clone(&state);
     let thread_port = Arc::clone(&shared_port);
@@ -50,6 +54,15 @@ fn main() {
     app::background(40, 40, 40);
     app::set_visible_focus(false);
     app::set_scheme(app::Scheme::Gtk);
+    
+    let btn1 =  Button::default()
+        .with_pos(160,210)
+        .with_size(80,40)
+        .with_label("свето музыка");
+
+    btn1.set_callback(move ||{
+        sveto_music(state,serialport)
+    });
 
     let mut win = Window::default().with_size(400, 300).with_label("SkyKepr");
 
@@ -214,4 +227,35 @@ fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (u8, u8, u8) {
         ((g + m) * 255.0) as u8,
         ((b + m) * 255.0) as u8,
     )
+}
+
+fn sveto_music(state:Arc<Mutex<AppState>>,shared_port:Arc<Mutex<Box<dyn SerialPort>>>){
+    let host = cpal::default_host();
+    let device = host.default_input_device().expect("нет микрофона/микшера"); 
+    let config  = device.default_input_config().unwrap();
+    
+    let (tx,rx) = std::sync::mpsc::channel::<f32>();
+
+    let stream = device.build_input_stream(
+        &config.into(),
+        move |data: &[f32],_: &_|{
+            let max_amplitude = data.iter().map(|v| v.abs()).fold(0.0,f32::max);
+            tx.send(max_amplitude).ok();
+        },
+        |_|{},
+        None
+    ).unwrap();
+
+    while let Ok(volume) = rx.recv(){
+        let sensitivity = 2.0;
+        let brightness = (volume * sensitivity).clamp(0.0,1.0);
+
+        let st = state.lock().unwrap();
+        let (r,g,b) = hsv_to_rgb(st.color * 360.0,st.saturation,1.0);
+
+        if let Ok(mut p) = shared_port.lock(){
+            send_package(&mut **p,r,g,b,brightness as f64);
+        } 
+
+    }
 }
