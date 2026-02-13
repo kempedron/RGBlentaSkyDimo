@@ -25,7 +25,7 @@ fn main() {
     let shared_port = Arc::new(Mutex::new(port));
     let state = Arc::new(Mutex::new(AppState {
         color: 1.0, 
-        brightness: 0.3,
+        brightness: 0.2,
         saturation: 0.0,
         rainbow_mod: false
     }));
@@ -164,7 +164,7 @@ fn main() {
         let mut st = w_state.lock().unwrap();
         st.rainbow_mod = false;
         st.saturation = 0.0;
-        st.brightness = 0.3;
+        st.brightness = 0.2;
     });
 
     flex.end();
