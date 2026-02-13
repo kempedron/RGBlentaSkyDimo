@@ -25,7 +25,7 @@ fn main() {
     let shared_port = Arc::new(Mutex::new(port));
     let state = Arc::new(Mutex::new(AppState {
         color: 1.0, 
-        brightness: 1.0,
+        brightness: 0.3,
         saturation: 0.0,
         rainbow_mod: false
     }));
@@ -120,6 +120,7 @@ fn main() {
     let mut slider_saturation = HorNiceSlider::default()
         .with_size(280, 50)
         .with_label("насыщенность");
+
     slider_saturation.set_bounds(0.0, 1.0);
     slider_saturation.set_bounds(0.0, 1.0);
     slider_saturation.set_color(fltk::enums::Color::from_rgb(60, 60, 60)); // Фон слайдера
@@ -127,8 +128,7 @@ fn main() {
     slider_saturation.set_label_color(fltk::enums::Color::White);
     flex.set_size(&slider_saturation, 20);
     flex.set_spacing(30);
-    
-
+     
     fltk::frame::Frame::default();
     
     let mut btn_rainbow = Button::default()
@@ -137,18 +137,35 @@ fn main() {
     
     btn_rainbow.set_frame(fltk::enums::FrameType::RFlatBox);
     btn_rainbow.set_color(fltk::enums::Color::from_rgb(100,100,100));
+    btn_rainbow.set_label_color(fltk::enums::Color::White);
 
     let r_state = Arc::clone(&state);
-    flex.fixed(&btn_rainbow, 40);
+    flex.fixed(&btn_rainbow, 45);
 
-    btn_rainbow.set_callback(move |_|{
-        println!("click!");
+    btn_rainbow.set_callback(move |_|{ 
         let mut st = r_state.lock().unwrap();
         st.rainbow_mod = !st.rainbow_mod;
         st.saturation = 1.0;
     });
+   
+    
+    let mut btn_white = Button::default()
+        .with_size(120,40)
+        .with_label("basic mode");
 
+    btn_white.set_frame(fltk::enums::FrameType::RFlatBox);
+    btn_white.set_color(fltk::enums::Color::from_rgb(100,100,100));
+    btn_white.set_label_color(fltk::enums::Color::White);
 
+    let w_state = Arc::clone(&state);
+    flex.fixed(&btn_white, 45);
+
+    btn_white.set_callback(move |_|{
+        let mut st = w_state.lock().unwrap();
+        st.rainbow_mod = false;
+        st.saturation = 0.0;
+        st.brightness = 0.3;
+    });
 
     flex.end();
 
