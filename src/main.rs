@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 struct AppState {
     color: f64,
     brightness: f64,
-    saturation: f64
+    saturation: f64,
+    rainbow_mod: bool
 }
 
 fn main() {
@@ -25,7 +26,8 @@ fn main() {
     let state = Arc::new(Mutex::new(AppState {
         color: 1.0, 
         brightness: 1.0,
-        saturation: 0.0
+        saturation: 0.0,
+        rainbow_mod: false
     }));
     
    
@@ -37,17 +39,45 @@ fn main() {
         loop{
             std::thread::sleep(Duration::from_millis(500));
 
-            let(color, brightness, saturation) = {
+            let(color, brightness, saturation,is_rainbow) = {
                 let st = thread_state.lock().unwrap();
-                (st.color,st.brightness,st.saturation)
+                (st.color,st.brightness,st.saturation,st.rainbow_mod)
             };
-            let (r,g,b) = hsv_to_rgb(color * 360.0,saturation,1.0);
+            if !is_rainbow{
+                let (r,g,b) = hsv_to_rgb(color * 360.0,saturation,1.0);
             
-            if let Ok(mut p) = thread_port.lock(){
-                send_package(&mut **p,r,g,b,brightness);
+                if let Ok(mut p) = thread_port.lock(){
+                    send_package(&mut **p,r,g,b,brightness);
+                }
             }
         }
     });
+    
+    let rainbow_state = Arc::clone(&state);
+    let rainbow_port = Arc::clone(&shared_port);
+
+    std::thread::spawn(move ||{
+        let mut color = 0.0;
+        loop{
+            let (is_rainbow,saturat,bright) = {
+                let st = rainbow_state.lock().unwrap();
+                (st.rainbow_mod, st.saturation, st.brightness)
+            };
+            if is_rainbow{
+                color += 0.002;
+                if color > 1.0 {color = 0.0;}
+                
+                let(r,g,b) = hsv_to_rgb(color * 360.0,saturat,1.0);
+                
+                if let Ok(mut p) = rainbow_port.try_lock(){
+                    send_package(&mut **p,r,g,b,bright);
+                }
+            }
+
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    });
+
 
     let app = app::App::default();
     app::background(40, 40, 40);
@@ -57,7 +87,7 @@ fn main() {
     let mut win = Window::default().with_size(400, 300).with_label("SkyKepr");
 
     let mut flex = Flex::default()
-        .with_size(260, 160)
+        .with_size(300, 320)
         .center_of_parent()
         .column();
 
@@ -97,6 +127,27 @@ fn main() {
     slider_saturation.set_label_color(fltk::enums::Color::White);
     flex.set_size(&slider_saturation, 20);
     flex.set_spacing(30);
+    
+
+    fltk::frame::Frame::default();
+    
+    let mut btn_rainbow = Button::default()
+        .with_size(120,40)
+        .with_label("rainbow mode");
+    
+    btn_rainbow.set_frame(fltk::enums::FrameType::RFlatBox);
+    btn_rainbow.set_color(fltk::enums::Color::from_rgb(100,100,100));
+
+    let r_state = Arc::clone(&state);
+    flex.fixed(&btn_rainbow, 40);
+
+    btn_rainbow.set_callback(move |_|{
+        println!("click!");
+        let mut st = r_state.lock().unwrap();
+        st.rainbow_mod = !st.rainbow_mod;
+        st.saturation = 1.0;
+    });
+
 
 
     flex.end();
@@ -113,7 +164,7 @@ fn main() {
         let mut last_time = t_c.lock().unwrap();
         st.color = s.value();
 
-        if last_time.elapsed() >= throttle_interval {
+        if !st.rainbow_mod && last_time.elapsed() >= throttle_interval {
             let (r, g, b) = hsv_to_rgb(st.color * 360.0, st.saturation, 1.0);
             if let Ok(mut p) = p_c.lock() {
                 send_package(&mut **p, r, g, b, st.brightness);
@@ -132,7 +183,7 @@ fn main() {
 
         st.brightness = s.value();
 
-        if last_time.elapsed() >= throttle_interval {
+        if !st.rainbow_mod && last_time.elapsed() >= throttle_interval {
             let (r, g, b) = hsv_to_rgb(st.color * 360.0, st.saturation, 1.0);
             if let Ok(mut p) = p_b.lock() {
                 send_package(&mut **p, r, g, b, st.brightness);
@@ -151,7 +202,7 @@ fn main() {
 
         st.saturation = s.value();
 
-        if last_time.elapsed() >= throttle_interval{
+        if !st.rainbow_mod && last_time.elapsed() >= throttle_interval{
             let (r,g,b) = hsv_to_rgb(st.color * 360.0,st.saturation, 1.0);
             if let Ok(mut p) = p_s.lock(){
                 send_package(&mut **p,r,g,b,st.brightness);
@@ -159,6 +210,8 @@ fn main() {
             }
         }
     });
+
+   
 
     win.end();
     win.show();
@@ -195,6 +248,7 @@ fn send_package(port: &mut dyn SerialPort, r: u8, g: u8, b: u8, brightness: f64)
     if let Err(e) = port.write_all(&packet) {
         eprintln!("Write error: {}", e);
     }
+    
     let _ = port.flush();
 }
 
